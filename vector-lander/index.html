@@ -1081,9 +1081,14 @@ function placeShip() {
   } else {
     const pad = pads[Math.floor(Math.random() * pads.length)];
     const pcx = padCX(pad, time);
-    ship.x = clamp(pcx + rand(-450, 450), 60, WORLD_W - 60);
-    ship.y = Math.min(padY(pad, time) - S.spawnH, heightAt(ship.x) - 150);
+    // Tranquility has one static, obstacle-free pad. Keep the first descent over it.
+    const trainingSpawn = levelDef === LEVELS[0] && ship.modelId === 'classic';
+    const span = trainingSpawn ? Math.max(0, Math.min(450, (pad.x2 - pad.x1) / 2 - 44)) : 450;
+    ship.x = clamp(pcx + rand(-span, span), 60, WORLD_W - 60);
     ship.vx = rand(-20, 20); ship.vy = 18; ship.a = 0;
+    const altitude = trainingSpawn ? S.spawnH * rand(0.925, 1.075) : S.spawnH;
+    ship.y = Math.min(padY(pad, time) - altitude, heightAt(ship.x) - 150);
+    if (trainingSpawn) camFollow(0, true);
   }
 }
 /* 出发一关（航线图调用） */
@@ -4020,9 +4025,9 @@ function frame(now) {
 
 /* ---------- 渲染入口 ---------- */
 const BUILD = Object.freeze({
-  version:'v2.0.16-rc.2',
-  number:'2.0.16.2',
-  builtAt:'2026-11-29T13:53:58Z',
+  version:'v2.0.16-rc.3',
+  number:'2.0.16.3',
+  builtAt:'2026-11-29T16:25:05Z',
   channel:'本地候选',
 });
 const menuVersion = document.getElementById('menuVersion');
