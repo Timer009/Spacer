@@ -33,7 +33,7 @@
   .tbtn.active{background:#235892}
   body.touch-ui.touch-play .tbtn{display:flex}
   #btnL{left:calc(var(--flight-inset,12px) + var(--safe-l))}
-  #btnR{left:calc(var(--flight-inset,12px) + 20px + var(--safe-l) + clamp(48px,19%,76px))}
+  #btnR{left:calc(var(--flight-inset,12px) + var(--turn-gap,20px) + var(--safe-l) + clamp(48px,19%,76px))}
   #btnT{right:calc(var(--flight-inset,12px) + var(--safe-r));width:clamp(54px,22%,88px);
     color:#ffc35e;border-color:#ffc35e}
   #statsBtn,#pauseBtn{position:absolute;right:calc(12px + var(--safe-r));
@@ -625,7 +625,9 @@ function resize() {
   const crowdedLift=clamp((W-sideInsets-460)/600,.08,.42);
   const flightLift=Math.round(nominalLift*(1-sidePressure*(1-crowdedLift)));
   viewport.style.setProperty('--flight-lift',flightLift+'px');
-  const leftEnd=safeLeft+flightInset+clamp(W*.19,48,76)*2+20;
+  const turnGap=landscape && touchUI() ? Math.round(clamp((W-sideInsets)*.06,40,48)) : 20;
+  viewport.style.setProperty('--turn-gap',turnGap+'px');
+  const leftEnd=safeLeft+flightInset+clamp(W*.19,48,76)*2+turnGap;
   const rightStart=W-safeRight-flightInset-clamp(W*.22,54,88);
   viewport.classList.toggle('fuel-between-controls',W>H&&rightStart-leftEnd>=150);
   viewport.style.setProperty('--fuel-center',(leftEnd+rightStart)/2+'px');
@@ -2106,11 +2108,18 @@ function drawTerrain(v) {
   const th = levelDef.theme;
   const x0 = Math.max(0, v.l - 20), x1 = Math.min(WORLD_W, v.r + 20);
   if (x0 >= x1) return;
+  const lunar = levelDef.body === "月球";
   const wStep = clamp(14 / v.z, 6, 60);
   const ridge = () => {
     ctx.beginPath();
     ctx.moveTo(x0, heightAt(x0));
-    for (let x = x0 + wStep; x < x1; x += wStep) ctx.lineTo(x, heightAt(x));
+    if (lunar) {
+      // Follow the fixed terrain knots so the clip does not change shape as the camera moves.
+      const { step, h } = terrain;
+      for (let i = Math.floor(x0 / step) + 1; i * step < x1; i++) ctx.lineTo(i * step, h[i]);
+    } else {
+      for (let x = x0 + wStep; x < x1; x += wStep) ctx.lineTo(x, heightAt(x));
+    }
     ctx.lineTo(x1, heightAt(x1));
   };
   ctx.save();
@@ -2121,7 +2130,7 @@ function drawTerrain(v) {
   // Seed surface details from world coordinates rather than the flight random stream.
   const ice=!!levelDef.driftPads, mars=!!levelDef.duststorm;
   // Keep lunar details on one world grid when automatic quality changes.
-  const stride=levelDef.body==='月球'?26:Math.round((ice?22:26)*renderQuality().detailStep);
+  const stride=lunar?26:Math.round((ice?22:26)*renderQuality().detailStep);
   for(let x=Math.ceil(x0/stride)*stride;x<x1;x+=stride){
     const seed=mod(Math.sin(x*17.17)*43758.5453,1);
     const gy=heightAt(x)+6+seed*25;
@@ -4011,9 +4020,9 @@ function frame(now) {
 
 /* ---------- 渲染入口 ---------- */
 const BUILD = Object.freeze({
-  version:'v2.0.16-rc.1',
-  number:'2.0.16.1',
-  builtAt:'2026-11-29T13:05:42Z',
+  version:'v2.0.16-rc.2',
+  number:'2.0.16.2',
+  builtAt:'2026-11-29T13:53:58Z',
   channel:'本地候选',
 });
 const menuVersion = document.getElementById('menuVersion');
