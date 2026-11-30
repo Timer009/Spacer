@@ -716,9 +716,12 @@ async function playModes(browser,name,host) {
     await sizeVirtual(page,390,844);
     await page.getByRole('button',{name:/回收挑战/}).click();
     const recovery = page.locator('#recoveryScreen');
-    await recovery.getByRole('button',{name:/Falcon 9/}).waitFor();
+    await recovery.getByRole('button',{name:/陆地回收/}).waitFor();
+    await recovery.getByRole('button',{name:/海上回收/}).waitFor();
     await recovery.getByText('Super Heavy · 上部挂点 · 开始挑战').waitFor();
-    assert.equal(await recovery.getByRole('button').count(),3);
+    assert.equal(await recovery.getByRole('button').count(),4);
+    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#recoveryCards .modeCard strong')].map(e=>e.textContent)),
+      ['陆地回收','海上回收','塔架机械臂捕获']);
     await recovery.getByRole('button',{name:'返回玩法'}).click();
     await page.getByRole('button',{name:/自由飞行/}).click();
     await page.locator('#freeSetupScreen').waitFor();
@@ -801,11 +804,78 @@ async function playModes(browser,name,host) {
   } finally { await batch.close(); }
   console.log(name+' modes: home/three menus, mobile rotation, 29 allowed free scene-model pairs, incompatible/reserved launch rejected, 29 crashes/retries and 29 assisted free landings isolate active campaign and storage PASS');
 }
+async function landRecovery(browser,name,host) {
+  const [page,errors]=await open(browser,host,'/fix',1280,720,false);
+  try {
+    await page.getByRole('button',{name:/回收挑战/}).click();
+    await page.locator('#recoveryScreen').waitFor();
+    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#recoveryCards .modeCard strong')].map(e=>e.textContent)),
+      ['陆地回收','海上回收','塔架机械臂捕获']);
+    const brief=await page.evaluate(()=>document.querySelector('#recoveryCards .modeCard span:nth-of-type(2)').textContent);
+    assert.match(brief,/固定/);
+    assert.ok(!/甲板|船|升沉/.test(brief),'land card wording');
+    assert.equal(await page.evaluate(()=>document.querySelectorAll('#recoveryCards .modeCard').length),3);
+    await page.locator('#recoveryCards [data-action="recovery-0"]').click();
+    await page.evaluate(()=>{game.tick(1220);__frames.frozen=true;});
+    const entry=await page.evaluate(()=>({state,mode:game.mode,land:isLandRecovery(),name:levelDef.name,
+      fixed:game.pads[0].fixed,w:game.pads[0].w,terrain:!!terrain,model:ship.modelId,
+      fixedPose:(()=>{const a=deckPose(pads[0],time),b=deckPose(pads[0],time+4);
+        return a.x===b.x&&a.y===b.y&&a.angle===b.angle&&a.vx===0&&a.vy===0;})()}));
+    assert.deepEqual(entry,{state:'playing',mode:'recovery',land:true,name:'陆地回收 · LZ-1',
+      fixed:true,w:120,terrain:false,model:'falcon9',fixedPose:true});
+    const outcomes=await page.evaluate(()=>{
+      const check=(ok,msg)=>{if(!ok)throw Error(msg);};
+      const run=setup=>{
+        retryMission();game.tick(1220);setup();
+        for(let i=0;i<1200 && state==='playing';i++)game.tick(8);
+        const reason=missionResult?.reason||null;
+        game.tick(1850);
+        return {reason,title:document.getElementById('freeResultTitle').textContent,
+          info:document.getElementById('freeResultInfo').textContent};
+      };
+      retryMission();game.tick(1220);
+      game.teleport(pads[0].cx,pads[0].y-9.08,0,4,0);
+      for(let i=0;i<80 && state==='playing';i++)game.tick(8);
+      check(state==='landed','land touchdown');
+      game.tick(1850);
+      const success={title:document.getElementById('freeResultTitle').textContent,
+        info:document.getElementById('freeResultInfo').textContent};
+      check(success.title==='陆地回收成功','land success title');
+      check(success.info.includes('已在平台固定'),'land success copy');
+      check(!/甲板|船|升沉/.test(success.info),'land success wording');
+      check(!/相对横移/.test(success.info),'land metrics');
+      const out={success};
+      out.descent=run(()=>{const p=pads[0];game.teleport(p.cx,p.y-9.1,0,28,0);});
+      out.slide=run(()=>{const p=pads[0];game.teleport(p.cx,p.y-9.1,18,4,0);});
+      out.tilt=run(()=>{const p=pads[0];game.teleport(p.cx,p.y-40,0,10,0.25);});
+      out.edge=run(()=>{const p=pads[0];game.teleport(p.cx+56,p.y-9.1,0,4,0);});
+      out.miss=run(()=>{const p=pads[0];game.teleport(p.cx+300,p.y-9.1,0,6,0);});
+      return out;
+    });
+    for(const [key,reason] of Object.entries({descent:'下降速度过快',slide:'横移速度过快',
+      tilt:'平台倾角过大',edge:'支脚越过平台边缘',miss:'偏离着陆平台'})){
+      assert.equal(outcomes[key].reason,reason,key);
+      assert.equal(outcomes[key].title,'陆地回收失败',key);
+      assert.ok(!/甲板|船|升沉/.test(outcomes[key].info),key+' wording');
+    }
+    await page.evaluate(()=>game.draw());
+    await page.waitForFunction(()=>settlementReady());
+    await page.getByRole('button',{name:'再飞一次'}).click();
+    await page.waitForFunction(()=>state==='levelIntro'||state==='playing');
+    assert.equal(await page.evaluate(()=>isLandRecovery()),true);
+    await page.evaluate(()=>{__frames.frozen=false;});
+    await page.keyboard.press('Escape');
+    await page.locator('#recoveryScreen').waitFor();
+    assert.equal(await page.evaluate(()=>document.querySelectorAll('#recoveryCards .modeCard').length),3);
+    assert.deepEqual(errors,[]);
+    console.log(name+' land recovery: menu order, fixed pad, success copy, five failure reasons, retry and exit PASS');
+  } finally { await page.close(); }
+}
 async function seaRecovery(browser,name,host) {
   const [desktop,desktopErrors] = await open(browser,host,'/fix',1280,720,false);
   try {
     await desktop.getByRole('button',{name:/回收挑战/}).click();
-    await desktop.locator('#recoveryScreen').getByRole('button',{name:/Falcon 9/}).click();
+    await desktop.locator('#recoveryScreen [data-action="recovery-1"]').click();
     await desktop.waitForFunction(()=>game.mode==='recovery' && game.state==='playing');
     const fuel=await desktop.evaluate(()=>ship.fuel);
     await desktop.keyboard.down('ArrowUp');
@@ -825,7 +895,7 @@ async function seaRecovery(browser,name,host) {
   try {
     await sizeVirtual(page,390,844);
     await page.getByRole('button',{name:/回收挑战/}).click();
-    await page.locator('#recoveryScreen').getByRole('button',{name:/Falcon 9/}).click();
+    await page.locator('#recoveryScreen [data-action="recovery-1"]').click();
     await page.waitForFunction(() => state==='playing' && isRecovery());
     await page.locator('#pauseBtn').click();
     const frozen = await page.evaluate(() => [time,ship.x,ship.y,ship.fuel,deckPose(pads[0],time)]);
@@ -907,7 +977,7 @@ async function seaRecovery(browser,name,host) {
         attachments.push({along:+actual.toFixed(2),touchdownTilt:+result.approach.tilt.toFixed(2),seconds:18,early});
       }
       returnToMode(); check(!landPad,'exit clears attachment');
-      check(startMission(RECOVERY_MISSIONS[0]) && !landPad,'new entry clears attachment');
+      check(startMission(RECOVERY_MISSIONS[1]) && !landPad,'new entry clears attachment');
       // Fly from the ordinary spawn using only rotate/thrust inputs and fixed physics steps.
       retryMission(); game.tick(1210);
       const spawnFuel=ship.fuel;
@@ -981,7 +1051,7 @@ async function towerCatch(browser,name,host) {
   const [page,errors]=await open(browser,host,'/fix?compat=1',390,844);
   try {
     await page.getByRole('button',{name:/回收挑战/}).click();
-    await page.locator('#recoveryScreen [data-action=superheavy]').click();
+    await page.locator('#recoveryScreen [data-action="recovery-2"]').click();
     await page.waitForFunction(()=>game.state==='playing' && ship.modelId==='superheavy');
     const outcome=await page.evaluate(()=>{
       __frames.frozen=true;
@@ -1141,7 +1211,7 @@ async function coreAdjudication(browser,name,host) {
   try{
     const result=await page.evaluate(()=>{
       const check=(ok,label)=>{if(!ok)throw Error(label);};
-      startMission(RECOVERY_MISSIONS[1]);game.tick(1220);
+      startMission(RECOVERY_MISSIONS[2]);game.tick(1220);
       const p=pads[0];
       const body=(x,y,extra={})=>({...ship,x:p.cx+x,y:p.y+y,vx:0,vy:6,a:0,spin:0,...extra});
       const arm='撞上机械臂';
@@ -1242,6 +1312,7 @@ async function performanceSample(browser,name,host) {
       try {
         console.log(name+' '+browser.version());
         if(process.env.SPACER_RECOVERY_ONLY){
+          await landRecovery(browser,name,host);
           await seaRecovery(browser,name,host);
           await towerCatch(browser,name,host);
           continue;
@@ -1250,6 +1321,7 @@ async function performanceSample(browser,name,host) {
           await coreAdjudication(browser,name,host);
           await regression(browser,name,host);
           await playModes(browser,name,host);
+          await landRecovery(browser,name,host);
           await seaRecovery(browser,name,host);
           await towerCatch(browser,name,host);
           continue;
@@ -1275,6 +1347,7 @@ async function performanceSample(browser,name,host) {
         await regression(browser,name,host);
         await vehicleControls(browser,name,host);
         await playModes(browser,name,host);
+        await landRecovery(browser,name,host);
         await seaRecovery(browser,name,host);
         await towerCatch(browser,name,host);
         await settlementInput(browser,name,host);

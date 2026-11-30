@@ -200,17 +200,17 @@
     <div class="modeCards">
       <button type="button" class="modeCard" data-mode="campaign"><strong>太阳系战役</strong><span>十站航线 · 平台基础分 400 × 标示倍率</span></button>
       <button type="button" class="modeCard" data-mode="free"><strong>自由飞行</strong><span>自选场景和飞船 · 无限重试</span></button>
-      <button type="button" class="modeCard" data-mode="recovery"><strong>回收挑战</strong><span>移动甲板着陆与双臂捕获</span></button>
+      <button type="button" class="modeCard" data-mode="recovery"><strong>回收挑战</strong><span>陆地与海上着陆、双臂捕获</span></button>
     </div>
     <details id="quickFlight">
       <summary>玩法指南</summary>
-      <p><strong>三种玩法</strong>　战役逐站解锁并记录成绩。自由飞行可选场景和兼容飞船。回收挑战有移动甲板着陆与双臂捕获，支持重试。</p>
+      <p><strong>三种玩法</strong>　战役逐站解锁并记录成绩。自由飞行可选场景和兼容飞船。回收挑战包含陆地回收、海上回收与塔架机械臂捕获，支持重试。</p>
       <p id="guideModels"></p>
       <p><strong>操作</strong>　电脑用左右键或 A/D 转向，按住上键、W 或空格点火，按 P 暂停。手机左侧转向、右侧点火，支持同时按住。松手后惯性仍在。</p>
-      <p><strong>HUD</strong>　FUEL 是剩余燃料，ALT 是场景高度读数。VX、VY 是横移与下降速度。回收场景显示相对运动或挂点高差。预测点线按当前输入估算后续轨迹，输入或环境变化会更新。</p>
+      <p><strong>HUD</strong>　FUEL 是剩余燃料，ALT 是场景高度读数。VX、VY 是横移与下降速度。回收场景显示横移、下降、倾角或挂点高差。预测点线按当前输入估算后续轨迹，输入或环境变化会更新。</p>
       <p id="guideLimits"></p>
       <p><strong>计分</strong>　战役平台倍率作用于基础分，余油与低速着陆另有奖励。</p>
-      <p><strong>海上回收</strong>　对正船身和甲板，让支脚先接触，控制相对横移、下降速度与倾角。<strong>塔架捕获</strong>　从双臂上方进入，将两个上部挂点对准窗口，避免撞臂和塔身。具体阈值见对应挑战卡片。</p>
+      <p><strong>陆地回收</strong>　对准固定平台中心，从正上方减速下降，让支脚落在平台内。平台固定不漂移，按横移、下降速度与倾角判定。<strong>海上回收</strong>　对正船身和甲板，让支脚先接触，控制相对横移、下降速度与倾角。<strong>塔架捕获</strong>　从双臂上方进入，将两个上部挂点对准窗口，避免撞臂和塔身。具体阈值见对应挑战卡片。</p>
       <button type="button" id="replayFlightIntro" class="skinBtn">下次飞行显示简短引导</button>
       <output id="introReplayStatus" role="status"></output>
     </details>
@@ -768,7 +768,13 @@ const OCEAN = {
   hint:'对准船心，跟随甲板的横移与升沉',
   deckWidth:132, maxSlide:12, maxDescent:22, maxTilt:12,
 };
+const LANDPAD = {
+  type:'terrain', name:'陆地回收 · LZ-1', g:22, fuel:150, ast:0,
+  theme:{sky:['#101b30','#517286'],accent:'#f1c777'},
+  hint:'固定平台不漂移，提前减速对准平台中心',
+};
 const RECOVERY_MISSIONS = [
+  {mode:'recovery', modelId:'falcon9', padKind:'land', title:'陆地回收', vehicle:'Falcon 9', status:'固定平台 · 开始挑战'},
   {mode:'recovery', modelId:'falcon9', title:'海上回收', vehicle:'Falcon 9', status:'动态甲板 · 开始挑战'},
   {mode:'recovery',modelId:'superheavy', title:'塔架机械臂捕获', vehicle:'Super Heavy', status:'上部挂点 · 开始挑战'},
 ];
@@ -779,6 +785,7 @@ const freeChoice = {index:0, modelId:S.skin};
 const TOWER = {type:'tower',name:'塔架捕获 · STARBASE',g:16,fuel:160,ast:0,
   theme:{sky:['#101b30','#517286'],accent:'#f1c777'},hint:'上部挂点对准双臂，减速进入窗口'};
 function isTower() { return activeMission?.modelId==='superheavy'; }
+function isLandRecovery() { return isRecovery() && activeMission?.padKind === 'land'; }
 function isRecovery() { return activeMission?.mode === 'recovery'; }
 function unlimitedAttempts() { return isFreeFlight() || isRecovery(); }
 function isFreeFlight() { return activeMission?.mode === 'free'; }
@@ -1006,13 +1013,15 @@ function padY(p, t) {
 
 /* ---------- 关卡装载 ---------- */
 function loadLevel(i) {
-  levelIdx = isRecovery() ? -1 : i; levelDef = isTower() ? TOWER : isRecovery() ? OCEAN : LEVELS[i];
+  levelIdx = isRecovery() ? -1 : i; levelDef = isTower() ? TOWER : isLandRecovery() ? LANDPAD : isRecovery() ? OCEAN : LEVELS[i];
   if (levelDef.duststorm) levelDef = { ...levelDef, duststorm:{ ...levelDef.duststorm } };
   particles = []; frags = []; banner = null; landPad = null;
   trail = []; trailT = 0;
   P = null; terrain = null; pads = []; geysers = [];
   if (isTower()) pads=[{cx:WORLD_W/2,x1:WORLD_W/2-16,x2:WORLD_W/2+16,y:960,w:32}];
-  else if (isRecovery()) {
+  else if (isLandRecovery()) {
+    pads = [{fixed:true, cx:WORLD_W/2, x1:WORLD_W/2-60, x2:WORLD_W/2+60, y:980, w:120, m:1}];
+  } else if (isRecovery()) {
     pads = [{marine:true, moving:true, w:OCEAN.deckWidth, y:980, epoch:time, m:1}];
   } else if (levelDef.type === 'terrain') {
     genTerrain(levelDef);
@@ -1238,7 +1247,7 @@ function noseDir() { return { x: Math.sin(ship.a), y: -Math.cos(ship.a) }; }
 /* ---------- 环境力（引力 + 侧风/风暴周期 + 大气阻力 + 沙尘暴 + 间歇泉）
    物理与轨迹预测共用 ---------- */
 function windAt(t) {
-  if (isRecovery() && !isTower()) t -= pads[0].epoch;
+  if (isRecovery() && !isTower() && pads[0]?.marine) t -= pads[0].epoch;
   const w = levelDef.wind;
   if (!w) return 0;
   let m = 1;
@@ -1327,6 +1336,7 @@ function computePrediction() {
 /* ---------- 碰撞与着陆判定 ---------- */
 // Derivatives use the same phase as the drawn deck. Positive normal speed means closing.
 function deckPose(p,t) {
+  if (p.fixed) return {x:p.cx, y:p.y, vx:0, vy:0, angle:0, omega:0, c:1, s:0};
   const age = t-p.epoch, drift = age*0.21, swell = age*0.82, roll = age*0.69;
   const angle = 0.055*Math.sin(roll);
   return {x:WORLD_W/2 + 66*Math.sin(drift), y:p.y + 7*Math.sin(swell),
@@ -1358,7 +1368,7 @@ function marineContact(pts,t) {
     if (Math.abs(along)<=pad.w/2 && depth>=0 && depth<=14)
       return {pt,pad,deck:d};
   }
-  const pt=pts.find(point => point.y>=waterY(point.x,t));
+  const pt=pad.marine ? pts.find(point => point.y>=waterY(point.x,t)) : null;
   if (pt) return {pt,water:true,deck:d};
 }
 function lugState(b) {
@@ -1517,12 +1527,12 @@ function rideDeck(deck) {
   ship.y = deck.y + landOff*deck.s - offset*deck.c;
   ship.a = deck.angle;
 }
-function feetFitDeck(points,deck) {
-  return points.every(p=>Math.abs((p.x-deck.x)*deck.c+(p.y-deck.y)*deck.s)<=OCEAN.deckWidth/2);
+function feetFitDeck(points,deck,width=OCEAN.deckWidth) {
+  return points.every(p=>Math.abs((p.x-deck.x)*deck.c+(p.y-deck.y)*deck.s)<=width/2);
 }
 function judgeRecovery(contact) {
   const d=contact.deck, approach=deckApproach(ship,d);
-  const feetFit=feetFitDeck(shipWorldPts(),d);
+  const feetFit=feetFitDeck(shipWorldPts(),d,contact.pad?.w ?? OCEAN.deckWidth);
   const reason = recoveryFailure(contact,approach,feetFit);
   if (reason) { crash(reason,approach); return; }
   // Keep the midpoint of the feet at its touchdown position along the deck.
@@ -1532,10 +1542,16 @@ function judgeRecovery(contact) {
   ship.vx=0; ship.vy=0; ship.spin=0; ship.flame=0; ship.thrusting=false;
   setThrustSound(false); lastThrustSnd=false;
   settleMission({landed:true,approach,fuel:Math.round(ship.fuel)});
-  announce('甲板回收成功','Falcon 9 · 已固定','#7dffb0',1.8);
+  if (isLandRecovery()) announce('陆地回收成功','Falcon 9 · 已固定在平台','#7dffb0',1.8);
+  else announce('甲板回收成功','Falcon 9 · 已固定','#7dffb0',1.8);
   sfxLand(); vib(30);
 }
 function recoveryFailure(contact,approach,feetFit) {
+  if (isLandRecovery()) return !contact.pt.fromAbove ? '侧面擦碰平台' :
+    Math.abs(approach.tilt)>OCEAN.maxTilt ? '平台倾角过大' :
+    !contact.pt.foot ? '机身撞上平台' : !feetFit ? '支脚越过平台边缘' :
+    approach.descent < 0 ? '侧面擦碰平台' : approach.descent>OCEAN.maxDescent ? '下降速度过快' :
+    Math.abs(approach.slide)>OCEAN.maxSlide ? '横移速度过快' : '';
   return contact.water ? '落入海面' : !contact.pt.fromAbove ? '侧面擦碰甲板' :
     Math.abs(approach.tilt)>OCEAN.maxTilt ? '相对甲板倾角过大' :
     !contact.pt.foot ? '船身撞上甲板' : !feetFit ? '支脚越过甲板边缘' :
@@ -1597,6 +1613,11 @@ const FLIGHT_ADVICE = {
   '横向速度过大':'朝漂移的反方向倾斜点火',
   '落入海面':'先对准甲板中心，再降低下降速度',
   '支脚越过甲板边缘':'让支脚收进甲板两端之间',
+  '侧面擦碰平台':'从平台正上方垂直进近，让支脚先接触',
+  '平台倾角过大':'触地前把机身转回接近直立',
+  '机身撞上平台':'保持支脚朝下，先让支脚接触平台',
+  '支脚越过平台边缘':'把支脚收进平台台面范围内',
+  '横移速度过快':'提前修正横向漂移，对准平台中心',
   '错过捕获窗口':'先对准双臂中央，再让上部挂点下降',
   '捕获相对速度过快':'在挂点进入双臂前降低横移和下降速度',
   '捕获倾角过大':'调整机身姿态后再进入双臂',
@@ -1643,11 +1664,11 @@ function showMissionEnd() {
   document.querySelector('#freeResultScreen [data-action="free"]').hidden = isRecovery();
   document.querySelector('#freeResultScreen [data-action="recovery"]').hidden = !isRecovery();
   if (isRecovery()) {
-    const a = result.approach;
-    document.getElementById('freeResultTitle').textContent = (isTower()?'塔架捕获':'海上回收')+(result.landed?'成功':'失败');
-    document.getElementById('freeResultInfo').textContent = (result.reason || (isTower()?'双臂承载':'已在甲板固定')) +
-      (a ? ' · 相对横移 ' + a.slide.toFixed(1) + ' · 相对下降 ' + a.descent.toFixed(1) +
-      ' · 相对倾角 ' + a.tilt.toFixed(1) + '°' : '') + ' · 剩余燃料 ' + result.fuel;
+    const a = result.approach, land = isLandRecovery(), rel = land ? '' : '相对';
+    document.getElementById('freeResultTitle').textContent = (isTower()?'塔架捕获':land?'陆地回收':'海上回收')+(result.landed?'成功':'失败');
+    document.getElementById('freeResultInfo').textContent = (result.reason || (isTower()?'双臂承载':land?'已在平台固定':'已在甲板固定')) +
+      (a ? ' · ' + rel + '横移 ' + a.slide.toFixed(1) + ' · ' + rel + '下降 ' + a.descent.toFixed(1) +
+      ' · ' + rel + '倾角 ' + a.tilt.toFixed(1) + '°' : '') + ' · 剩余燃料 ' + result.fuel;
     const advice=FLIGHT_ADVICE[result.reason];
     if(advice) document.getElementById('freeResultInfo').textContent+='。'+advice;
     return;
@@ -1760,7 +1781,7 @@ function idleOutcome(initial,start,introSeconds) {
     const contact=findContact(pts,t,body,previous);
     if(!contact) continue;
     const reason=isTower()?contact.reason:isRecovery()?
-      recoveryFailure(contact,deckApproach(body,contact.deck),feetFitDeck(pts,contact.deck)):
+      recoveryFailure(contact,deckApproach(body,contact.deck),feetFitDeck(pts,contact.deck,contact.pad?.w ?? OCEAN.deckWidth)):
       landingFailure(body,contact.pt,contact.normal,contact.pad,t);
     return reason?'failure':'success';
   }
@@ -1791,6 +1812,9 @@ function physics(dt) {
     return;
   }
   if(boundary==='cloud'){crash('坠入云层');return;}
+  // The land recovery pad is the only surface in the scene. Falling past it
+  // is a miss, not an endless descent.
+  if(isLandRecovery() && ship.y>pads[0].y+260){crash('偏离着陆平台');return;}
 
   const pts = shipWorldPts();
   for (const a of asteroids)
@@ -2425,6 +2449,38 @@ function catchArmPose(side,closure,body) {
   const tip=side*18+(lugX-side*18)*closure;
   return {tip,end:tip+31*side,y:2+lugY*closure};
 }
+function drawLandPad(v) {
+  const p = pads[0], cx = p.cx, cy = p.y, w = p.w, z = v.z;
+  // 混凝土台面 + 着陆标识
+  ctx.fillStyle = '#b8bcc2'; ctx.fillRect(cx - w/2, cy, w, 12);
+  ctx.fillStyle = '#6e747c'; ctx.fillRect(cx - w/2, cy + 12, w, 6);
+  ctx.strokeStyle = '#3a4048'; ctx.lineWidth = 2/z;
+  ctx.strokeRect(cx - w/2, cy, w, 18);
+  ctx.beginPath(); ctx.arc(cx, cy + 6, 16, 0, TAU);
+  ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fill();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 3/z;
+  ctx.beginPath(); ctx.moveTo(cx-8, cy-8); ctx.lineTo(cx-8, cy+20);
+  ctx.moveTo(cx+8, cy-8); ctx.lineTo(cx+8, cy+20);
+  ctx.moveTo(cx-8, cy+6); ctx.lineTo(cx+8, cy+6); ctx.stroke();
+  // 两侧泛光灯杆与光锥
+  ctx.strokeStyle = '#888'; ctx.lineWidth = 2/z;
+  ctx.beginPath(); ctx.moveTo(cx-w/2-10, cy); ctx.lineTo(cx-w/2-10, cy-30);
+  ctx.moveTo(cx+w/2+10, cy); ctx.lineTo(cx+w/2+10, cy-30); ctx.stroke();
+  ctx.fillStyle = '#fff8e0';
+  ctx.beginPath(); ctx.arc(cx-w/2-10, cy-30, 4, 0, TAU);
+  ctx.arc(cx+w/2+10, cy-30, 4, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(255,240,190,0.14)';
+  ctx.beginPath(); ctx.moveTo(cx-w/2-10, cy-30); ctx.lineTo(cx-w/2-30, cy); ctx.lineTo(cx-w/2+10, cy); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(cx+w/2+10, cy-30); ctx.lineTo(cx+w/2-10, cy); ctx.lineTo(cx+w/2+30, cy); ctx.fill();
+  // 右侧格构勤务塔
+  ctx.strokeStyle = '#7a8088'; ctx.lineWidth = 1/z;
+  const tx = cx + w/2 + 20;
+  ctx.strokeRect(tx, cy-110, 16, 110);
+  for (let i = 0; i < 110; i += 16) {
+    ctx.beginPath(); ctx.moveTo(tx, cy-110+i); ctx.lineTo(tx+16, cy-110+i+16);
+    ctx.moveTo(tx+16, cy-110+i); ctx.lineTo(tx, cy-110+i+16); ctx.stroke();
+  }
+}
 function drawPads(v) {
   if (isTower()) {
     const p=pads[0],caught=missionResult?.landed, k=caught?clamp((1.8-stateT)/0.2,0,1):0;
@@ -2446,6 +2502,7 @@ function drawPads(v) {
     }
     ctx.restore();return;
   }
+  if (isLandRecovery()) { drawLandPad(v); return; }
   if (isRecovery()) { drawOcean(v); return; }
   if (levelDef.type === 'planetoid') {
     const arc = levelDef.pads[0].arc;
@@ -3035,6 +3092,7 @@ function drawHUD() {
   let alt;
   const lug=isTower()?lugState(ship):null;
   const marine = isRecovery() && !lug ? deckApproach(ship,deckPose(pads[0],time)) : null;
+  const marRel = isLandRecovery() ? '' : '相对';
   if (lug) alt=lug.gap;
   else if (marine) alt = marine.altitude;
   else if (levelDef.type === 'planetoid') alt = dist2(ship.x, ship.y, P.cx, P.cy) - P.R;
@@ -3044,8 +3102,8 @@ function drawHUD() {
   const vyDanger = alt < 300 && vy > (lug ? 14 : marine ? OCEAN.maxDescent : S.vyMax);
   const vxDanger = Math.abs(vx) > (lug ? 7 : marine ? OCEAN.maxSlide : S.vxMax) && alt < 300;
   hudText((lug?'挂点高差 ':'ALT ') + String(Math.round(alt)).padStart(4, '0'), W-18-safeRight, H-82-hudLift, compactHUD?11:13, '#9df', 'right');
-  hudText((marine ? '相对横移 ' : 'VX ') + fmt(vx, 3), W-18-safeRight, H-60-hudLift, compactHUD?11:13, vxDanger ? '#ff4d4d' : '#9df', 'right');
-  hudText((marine ? '相对下降 ' : 'VY ') + fmt(vy, 3), W-18-safeRight, H-38-hudLift, compactHUD?11:13, vyDanger ? '#ff4d4d' : '#9df', 'right');
+  hudText((marine ? marRel+'横移 ' : 'VX ') + fmt(vx, 3), W-18-safeRight, H-60-hudLift, compactHUD?11:13, vxDanger ? '#ff4d4d' : '#9df', 'right');
+  hudText((marine ? marRel+'下降 ' : 'VY ') + fmt(vy, 3), W-18-safeRight, H-38-hudLift, compactHUD?11:13, vyDanger ? '#ff4d4d' : '#9df', 'right');
 
   if (levelDef.wind) {                               // 侧风指示（含风暴周期）
     const w = windAt(time);
@@ -3490,7 +3548,7 @@ function buildModeMenus() {
   for (const mission of RECOVERY_MISSIONS) {
     const available = mission.mode === 'recovery';
     const card = document.createElement(available ? 'button' : 'article');
-    if (available) { card.type = 'button'; card.dataset.action = mission.modelId; }
+    if (available) { card.type = 'button'; card.dataset.action = 'recovery-' + RECOVERY_MISSIONS.indexOf(mission); }
     card.className = 'modeCard';
     const title = document.createElement('strong');
     title.textContent = mission.title;
@@ -3499,8 +3557,13 @@ function buildModeMenus() {
     card.append(title,detail);
     if (available) {
       const brief=document.createElement('span');
-      brief.textContent=mission.modelId==='superheavy'?'将上部金色挂点降入双臂。偏移 ≤ 7，横速 ≤ 7，下降 ≤ 14，倾角 ≤ 8°。':'跟随船的横移与升沉，双脚落在甲板内。相对横移 ≤ ' + OCEAN.maxSlide +
-        '，下降 ≤ ' + OCEAN.maxDescent + '，倾角 ≤ ' + OCEAN.maxTilt + '°。可无限重试。';
+      brief.textContent=mission.padKind==='land'
+        ? '平台固定不漂移，从正上方减速下降，让支脚落在平台内。横移 ≤ ' + OCEAN.maxSlide +
+          '，下降 ≤ ' + OCEAN.maxDescent + '，倾角 ≤ ' + OCEAN.maxTilt + '°。可无限重试。'
+        : mission.modelId==='superheavy'
+          ? '将上部金色挂点降入双臂。偏移 ≤ 7，横速 ≤ 7，下降 ≤ 14，倾角 ≤ 8°。'
+          : '跟随船的横移与升沉，双脚落在甲板内。相对横移 ≤ ' + OCEAN.maxSlide +
+            '，下降 ≤ ' + OCEAN.maxDescent + '，倾角 ≤ ' + OCEAN.maxTilt + '°。可无限重试。';
       card.append(brief);
     }
     document.getElementById('recoveryCards').append(card);
@@ -3508,8 +3571,11 @@ function buildModeMenus() {
   const actions = {
     campaign:gotoMap, free:gotoFreeSetup, recovery:() => enterMenu('recovery'),
     home:gotoHome, fly:() => startMission(FREE_MISSIONS[freeChoice.index],freeChoice.modelId),
-    retry:retryMission, falcon9:() => startMission(RECOVERY_MISSIONS[0]), superheavy:() => startMission(RECOVERY_MISSIONS[1]),
+    retry:retryMission,
   };
+  RECOVERY_MISSIONS.forEach((mission,index) => {
+    actions['recovery-' + index] = () => startMission(mission);
+  });
   for (const screen of Object.values(modeScreens)) screen.addEventListener('click', e => {
     const button = e.target.closest('button[data-mode],button[data-action]');
     if (!button || modeScreens[state] !== screen || panelOpen || document.body.classList.contains('rotate-hint')) return;
@@ -4025,9 +4091,9 @@ function frame(now) {
 
 /* ---------- 渲染入口 ---------- */
 const BUILD = Object.freeze({
-  version:'v2.0.16-rc.3',
-  number:'2.0.16.3',
-  builtAt:'2026-11-29T16:25:05Z',
+  version:'v2.0.16-rc.4',
+  number:'2.0.16.4',
+  builtAt:'2026-11-30T01:20:30Z',
   channel:'本地候选',
 });
 const menuVersion = document.getElementById('menuVersion');
