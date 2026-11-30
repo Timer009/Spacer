@@ -435,7 +435,7 @@ const LEVELS = [
            sky:['#010208','#04081a'],
            skyBodies:[ {kind:'galaxy',x:.5,y:.3},
                        {kind:'sun',x:.8,y:.14,r:14,c:'#9fb4d8'} ] } },
-  { D:4, name:'小行星带 · THE BELT', body:'带', type:'terrain', g:11, fuel:140, rough:0.6, ast:6,
+  { D:4, name:'小行星带 · THE BELT', body:'小行星带', type:'terrain', g:11, fuel:140, rough:0.6, ast:6,
     meteors:{period:11,min:3,max:5,vy:[260,320],warn:1.5},
     pads:[{w:170,m:3},{w:220,m:1}],
     hint:'陨石雨有红色预警线——看线躲坑，别抢快',
@@ -799,6 +799,24 @@ let mapSel = 0, mapStatsOpen = false;
 const ship = { x:0, y:0, vx:0, vy:0, a:0, spin:0, modelId:'classic', fuel:0, fuelCapacity:0,
                thrusting:false, visible:true, flame:0 };
 let landPad = null, landOff = 0;
+// 回收挑战的受控随机出生：默认每次刷新种子，测试可锁定种子复现。
+let spawnSeq = ((Date.now()>>>0) ^ 0x9e3779b9) >>> 0;
+let spawnSeedFixed = null, lastSpawn = null;
+function nextSpawnSeed() {
+  if (spawnSeedFixed !== null) return spawnSeedFixed >>> 0;
+  spawnSeq = (Math.imul(spawnSeq, 1664525) + 1013904223) >>> 0;
+  return spawnSeq;
+}
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function() {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function rangeWith(rng, min, max) { return min + (max - min)*rng(); }
 const cam  = { x:2600, y:900, zoom:0.45 };
 let particles = [], frags = [];
 let spires = [], meteors = [], meteorWarnings = [], meteorQueue = [];
@@ -1020,7 +1038,13 @@ function loadLevel(i) {
   P = null; terrain = null; pads = []; geysers = [];
   if (isTower()) pads=[{cx:WORLD_W/2,x1:WORLD_W/2-16,x2:WORLD_W/2+16,y:960,w:32}];
   else if (isLandRecovery()) {
-    pads = [{fixed:true, cx:WORLD_W/2, x1:WORLD_W/2-60, x2:WORLD_W/2+60, y:980, w:120, m:1}];
+    const cx=WORLD_W/2, groundY=1080;
+    pads = [{fixed:true, cx, x1:cx-60, x2:cx+60, y:980, w:120, m:1, groundY,
+      foundation:{x1:cx-70, x2:cx+70, y1:998, y2:groundY},
+      tower:{x1:cx+100, x2:cx+118, y1:870, y2:groundY},
+      lamps:[{x1:cx-78, x2:cx-74, y1:940, y2:groundY},
+             {x1:cx+74, x2:cx+78, y1:940, y2:groundY}],
+      apronHalf:250}];
   } else if (isRecovery()) {
     pads = [{marine:true, moving:true, w:OCEAN.deckWidth, y:980, epoch:time, m:1}];
   } else if (levelDef.type === 'terrain') {
@@ -1056,6 +1080,18 @@ function spawnShip(introSeconds=0) {
   ship.spin = 0;
   ship.fuelCapacity = Math.round(levelDef.fuel * currentModel().tank);
   ship.fuel = ship.fuelCapacity;
+  if (isRecovery()) {
+    const seed = nextSpawnSeed();
+    placeRecoverySpawn(seed);
+    ship.a = 0.35;
+    lastSpawn = {
+      seed, mode: isLandRecovery() ? 'land' : isTower() ? 'tower' : 'sea',
+      x: +ship.x.toFixed(3), y: +ship.y.toFixed(3),
+      vx: +ship.vx.toFixed(3), vy: +ship.vy.toFixed(3),
+      a: ship.a, fuel: +ship.fuel.toFixed(3), fuelCapacity: ship.fuelCapacity,
+    };
+    return;
+  }
   placeShip();
   const defaultFlight=activeMission && !isFreeFlight() &&
     ['spawnH','gScale','padW','vxMax','vyMax'].every(key=>S[key]===S_DEF[key]);
@@ -1069,6 +1105,27 @@ function spawnShip(introSeconds=0) {
   // attitude falls outside every legal pad normal and recovery angle.
   placeShip();
   ship.a=isRecovery()?0.35:1;
+}
+function placeRecoverySpawn(seed) {
+  const rng = mulberry32(seed), pad = pads[0];
+  if (isTower()) {
+    ship.x = pad.cx + rangeWith(rng, -32, 32);
+    ship.y = pad.y - rangeWith(rng, 330, 420);
+    ship.vx = rangeWith(rng, -4, 4);
+    ship.vy = rangeWith(rng, 10, 16);
+  } else if (isLandRecovery()) {
+    ship.x = pad.cx - rangeWith(rng, 120, 340);
+    ship.y = pad.y - rangeWith(rng, 300, 420);
+    ship.vx = rangeWith(rng, 3, 12);
+    ship.vy = rangeWith(rng, 12, 20);
+  } else {
+    const deck = deckPose(pad, time);
+    ship.x = deck.x + rangeWith(rng, -130, 130);
+    ship.y = deck.y - rangeWith(rng, 340, 410);
+    ship.vx = deck.vx + rangeWith(rng, -6, 6);
+    ship.vy = deck.vy + rangeWith(rng, 10, 18);
+  }
+  ship.a = 0;
 }
 function placeShip() {
   if (isTower()) {
@@ -1371,6 +1428,37 @@ function marineContact(pts,t) {
   const pt=pad.marine ? pts.find(point => point.y>=waterY(point.x,t)) : null;
   if (pt) return {pt,water:true,deck:d};
 }
+function landStructureContact(pts,body,previous) {
+  const p=pads[0];
+  if(!p?.tower) return null;
+  const rects=[p.tower,...(p.lamps||[]),p.foundation];
+  const hull=currentModel().hull;
+  for(const r of rects){
+    if(!r) continue;
+    if(Math.min(previous.x,body.x)-24>r.x2 || Math.max(previous.x,body.x)+24<r.x1 ||
+       Math.min(previous.y,body.y)-24>r.y2 || Math.max(previous.y,body.y)+24<r.y1) continue;
+    if(!sweptHullIntersects(hull,previous,body,r.x1,r.x2,r.y1,r.y2)) continue;
+    const foot=pts.some(pt=>pt.foot &&
+      pt.x>=r.x1-1 && pt.x<=r.x2+1 && pt.y>=r.y1-1 && pt.y<=r.y2+1);
+    const reason=r===p.tower ? (foot?'支脚撞击塔架':'撞击侧边服务塔') :
+      r===p.foundation ? '撞击平台地基' : '机身擦碰固定结构';
+    return {pt:{x:body.x,y:body.y},reason};
+  }
+  return null;
+}
+function landContact(pts,t,body,previous) {
+  const pad=pads[0], d=deckPose(pad,t);
+  for(const pt of pts){
+    const dx=pt.x-d.x, dy=pt.y-d.y;
+    const along=dx*d.c+dy*d.s, depth=dy*d.c-dx*d.s;
+    if(Math.abs(along)<=pad.w/2 && depth>=0 && depth<=14) return {pt,pad,deck:d};
+  }
+  const hit=landStructureContact(pts,body,previous);
+  if(hit) return {...hit,deck:d};
+  const low=pts.find(pt=>pt.y>=pad.groundY);
+  if(low) return {pt:low,ground:true,deck:d};
+  return null;
+}
 function lugState(b) {
   const c=Math.cos(b.a), s=Math.sin(b.a), pad=pads[0];
   return {x:b.x+14*s,y:b.y-14*c,dx:b.x+14*s-pad.cx,
@@ -1448,6 +1536,7 @@ function previousPoint(pt,body,previous) {
 }
 function findContact(pts, t, body=ship, previous=body) {
   if (isTower()) return towerContact(body,previous);
+  if (isLandRecovery()) return landContact(pts,t,body,previous);
   if (isRecovery()) {
     const hit=marineContact(pts,t);
     if(hit?.pad && previous!==body){
@@ -1517,6 +1606,11 @@ function checkContact(previous) {
     setThrustSound(false);lastThrustSnd=false;
     settleMission({landed:true,approach,fuel:Math.round(ship.fuel),startY:ship.y});
     announce('挂点已捕获','机械臂承载中','#87e4b7',1.7);sfxLand();return;
+  }
+  if (isLandRecovery()) {
+    if (contact.reason) { crash(contact.reason); return; }
+    if (contact.ground) { crash('偏离着陆平台'); return; }
+    judgeRecovery(contact); return;
   }
   if (isRecovery()) { judgeRecovery(contact); return; }
   judgeLanding(contact.pt, contact.normal, contact.pad);
@@ -1780,9 +1874,13 @@ function idleOutcome(initial,start,introSeconds) {
     const pts=shipWorldPts(body,points);
     const contact=findContact(pts,t,body,previous);
     if(!contact) continue;
-    const reason=isTower()?contact.reason:isRecovery()?
-      recoveryFailure(contact,deckApproach(body,contact.deck),feetFitDeck(pts,contact.deck,contact.pad?.w ?? OCEAN.deckWidth)):
-      landingFailure(body,contact.pt,contact.normal,contact.pad,t);
+    let reason;
+    if (isTower()) reason=contact.reason;
+    else if (isLandRecovery()) reason=contact.reason || (contact.ground?'偏离着陆平台':
+      recoveryFailure(contact,deckApproach(body,contact.deck),feetFitDeck(pts,contact.deck,contact.pad?.w ?? OCEAN.deckWidth)));
+    else if (isRecovery()) reason=recoveryFailure(contact,deckApproach(body,contact.deck),
+      feetFitDeck(pts,contact.deck,contact.pad?.w ?? OCEAN.deckWidth));
+    else reason=landingFailure(body,contact.pt,contact.normal,contact.pad,t);
     return reason?'failure':'success';
   }
   return 'unresolved';
@@ -1854,7 +1952,7 @@ function nearestTarget() {
     const d=Math.hypot(ship.x-x,ship.y-y);
     if (d>=distance || !Number.isFinite(d)) continue;
     distance=d;
-    target={x,y,w:isTower()?130:pad.w,above:isTower()?58:0,below:isTower()?114:isRecovery()?48:0};
+    target={x,y,w:isTower()?130:pad.w,above:isTower()?58:0,below:isTower()?114:isLandRecovery()?170:isRecovery()?48:0};
   }
   return target;
 }
@@ -1872,7 +1970,7 @@ function camFollow(dt, snap = false) {
   const close=(heavy?57:48)/bodyHeight;
   const halfWidth=target?Math.min(target.w/2,74):0;
   const top=Math.min(-bodyHeight/2,dy-(target?.above||0));
-  const bottom=Math.max(bodyHeight/2,dy);
+  const bottom=Math.max(bodyHeight/2,dy+(target?.below||0));
   const left=Math.min(-12,dx-halfWidth),right=Math.max(12,dx+halfWidth);
   // The camera projects its anchor at 42% of screen height. Keep both subjects
   // in the useful portion of the view before asking for a close-up.
@@ -2169,8 +2267,17 @@ function drawTerrain(v) {
     ctx.lineTo(x+width*0.7,gy-1);ctx.lineTo(x+width,gy+4);ctx.closePath();ctx.fill();
     ctx.fillStyle='rgba(2,7,12,.22)';ctx.fillRect(x,gy+4,width,2+seed*4);
     if(!ice && seed>0.75){
-      ctx.strokeStyle='rgba(199,192,182,.25)';ctx.lineWidth=1/v.z;
-      ctx.beginPath();ctx.ellipse(x,gy+14,width,3+seed*4,-0.08,0,TAU);ctx.stroke();
+      if(lunar){
+        ctx.strokeStyle='rgba(199,192,182,.25)';ctx.lineWidth=1/v.z;
+        ctx.beginPath();ctx.ellipse(x,gy+14,width,3+seed*4,-0.08,0,TAU);ctx.stroke();
+      }else{
+        // 非冰面用带阴影的浅坑/岩坑，而不是完整闭合椭圆，避免被读成水面波纹
+        const ry=2.5+seed*3.5;
+        ctx.fillStyle='rgba(0,0,0,.18)';
+        ctx.beginPath();ctx.ellipse(x,gy+14,width,ry,-0.08,0,TAU);ctx.fill();
+        ctx.strokeStyle='rgba(199,192,182,.16)';ctx.lineWidth=1/v.z;
+        ctx.beginPath();ctx.ellipse(x,gy+14,width,ry,-0.08,Math.PI*0.15,Math.PI*0.92);ctx.stroke();
+      }
     }
   }
   ctx.restore();
@@ -2214,8 +2321,8 @@ function drawTerrain(v) {
   ctx.stroke();
   ctx.globalAlpha = 1;
 }
-function drawChevron(x, y, v) {
-  const bob = Math.sin(time*3)*6/v.z;
+function drawChevron(x, y, v, animated=false) {
+  const bob = animated ? Math.sin(time*3)*6/v.z : 0;
   ctx.strokeStyle = '#59ffc8'; ctx.globalAlpha = 0.75; ctx.lineWidth = 1.6/v.z;
   ctx.beginPath();
   const s = 9/v.z;
@@ -2318,7 +2425,7 @@ function drawRaft(cx, surfY, w, v, p) {            // 木卫二：冰筏（像�
   ctx.beginPath(); ctx.arc(cx - w*0.3, surfY - 22/v.z, 2.4/v.z, 0, TAU); ctx.fill();
   ctx.globalAlpha = 1;
   drawMultiplier(cx - w/2, surfY + depth + 2/v.z, p.m, v);
-  drawChevron(cx, surfY - 52/v.z, v);
+  drawChevron(cx, surfY - 52/v.z, v, true);
 }
 function drawSkyDock(cx, y, w, v, p) {             // 木星：天空坞站
   ctx.fillStyle = 'rgba(16,14,10,.92)';
@@ -2353,7 +2460,7 @@ function drawSkyDock(cx, y, w, v, p) {             // 木星：天空坞站
   ctx.beginPath(); ctx.arc(cx + w*0.42, y - 24/v.z, 2.6/v.z, 0, TAU); ctx.fill();
   ctx.globalAlpha = 1;
   drawMultiplier(cx+w/2+4/v.z,y+8/v.z,p.m,v);
-  drawChevron(cx, y - 52/v.z, v);
+  drawChevron(cx, y - 52/v.z, v, true);
 }
 function drawOcean(v) {
   const pad=pads[0], deck=deckPose(pad,time);
@@ -2450,8 +2557,107 @@ function catchArmPose(side,closure,body) {
   return {tip,end:tip+31*side,y:2+lugY*closure};
 }
 function drawLandPad(v) {
-  const p = pads[0], cx = p.cx, cy = p.y, w = p.w, z = v.z;
-  // 混凝土台面 + 着陆标识
+  const p = pads[0], cx = p.cx, cy = p.y, w = p.w, z = v.z, gy = p.groundY;
+  const left = Math.max(0, v.l - 40), right = Math.min(WORLD_W, v.r + 40);
+  // 远景山脊：给固定着陆场一个明确的地平线
+  ctx.save();
+  ctx.globalAlpha = 0.55; ctx.fillStyle = '#141b23';
+  ctx.beginPath(); ctx.moveTo(left, gy - 34);
+  for (let x = left; x <= right; x += 28) {
+    ctx.lineTo(x, gy - 54 + 16*Math.sin(x*0.004) + 9*Math.sin(x*0.011 + 1.7));
+  }
+  ctx.lineTo(right, gy - 10); ctx.lineTo(left, gy - 10); ctx.closePath(); ctx.fill();
+  ctx.globalAlpha = 0.35; ctx.fillStyle = '#202a33';
+  ctx.beginPath(); ctx.moveTo(left, gy - 18);
+  for (let x = left; x <= right; x += 24) {
+    ctx.lineTo(x, gy - 28 + 10*Math.sin(x*0.007 + 0.6));
+  }
+  ctx.lineTo(right, gy); ctx.lineTo(left, gy); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  // 地面
+  const ground = ctx.createLinearGradient(0, gy, 0, Math.max(gy + 80, v.b + 60));
+  ground.addColorStop(0, '#3a3f45'); ground.addColorStop(0.25, '#242a31');
+  ground.addColorStop(1, '#0a0d12');
+  ctx.fillStyle = ground;
+  ctx.fillRect(left, gy, right - left, Math.max(40, v.b + 80 - gy));
+  ctx.globalAlpha = 0.25; ctx.strokeStyle = '#8d949c'; ctx.lineWidth = 1/z;
+  for (let y = gy + 18; y < Math.max(gy + 120, v.b); y += 26) {
+    ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  // 停机坪
+  const apron = p.apronHalf;
+  ctx.fillStyle = '#41474e';
+  ctx.beginPath(); ctx.moveTo(cx - apron, gy - 2); ctx.lineTo(cx + apron, gy - 2);
+  ctx.lineTo(cx + apron - 22, gy + 16); ctx.lineTo(cx - apron + 22, gy + 16);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#f1c777'; ctx.globalAlpha = 0.35; ctx.lineWidth = 1.2/z; ctx.stroke();
+  ctx.globalAlpha = 1;
+  for (const side of [-1, 1]) {
+    for (let i = 1; i <= 5; i++) {
+      const x = cx + side*(apron - 30 - (i - 1)*38);
+      const on = Math.sin(time*2.2 + i*1.3) > 0.2;
+      ctx.fillStyle = on ? '#ffd98a' : '#6a5a35';
+      ctx.beginPath(); ctx.arc(x, gy - 1, 2.2, 0, TAU); ctx.fill();
+    }
+  }
+  // 地基：把台面明确支撑到地面
+  const f = p.foundation;
+  ctx.fillStyle = '#565d66';
+  ctx.beginPath(); ctx.moveTo(f.x1, cy + 18); ctx.lineTo(f.x2, cy + 18);
+  ctx.lineTo(f.x2 + 30, gy); ctx.lineTo(f.x1 - 30, gy); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#2c3239'; ctx.lineWidth = 2/z; ctx.stroke();
+  ctx.fillStyle = 'rgba(10,12,16,.45)';
+  ctx.beginPath(); ctx.moveTo(f.x2, cy + 18); ctx.lineTo(f.x2 + 30, gy);
+  ctx.lineTo(f.x2 + 30, gy - 8); ctx.lineTo(f.x2 + 6, cy + 18); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(200,205,210,.18)'; ctx.lineWidth = 1/z;
+  for (let i = 1; i < 4; i++) {
+    const t = i/4, y = cy + 18 + (gy - (cy + 18))*t;
+    ctx.beginPath();
+    ctx.moveTo(f.x1 - 30*t, y); ctx.lineTo(f.x2 + 30*t, y); ctx.stroke();
+  }
+  // 地基两侧的支撑墩
+  for (const side of [-1, 1]) {
+    const bx = cx + side*(f.x2 - cx + 12);
+    ctx.fillStyle = '#4b525a';
+    ctx.fillRect(bx - 8, cy + 18, 16, gy - (cy + 18));
+    ctx.strokeStyle = 'rgba(20,24,28,.5)'; ctx.lineWidth = 1/z;
+    for (let y = cy + 34; y < gy; y += 16) {
+      ctx.beginPath(); ctx.moveTo(bx - 8, y); ctx.lineTo(bx + 8, y + 8); ctx.stroke();
+    }
+  }
+  // 塔基与地基之间的地面电缆/管线
+  ctx.strokeStyle = '#2c3239'; ctx.lineWidth = 3/z;
+  ctx.beginPath(); ctx.moveTo(f.x2, gy - 3); ctx.lineTo(p.tower.x1, gy - 3); ctx.stroke();
+  // 泛光灯：灯杆从地面升起
+  for (const l of p.lamps) {
+    const lx = (l.x1 + l.x2)/2;
+    ctx.fillStyle = '#4a5058'; ctx.fillRect(lx - 7, gy - 6, 14, 6);
+    ctx.strokeStyle = '#7b828b'; ctx.lineWidth = 4/z;
+    ctx.beginPath(); ctx.moveTo(lx, gy); ctx.lineTo(lx, l.y1); ctx.stroke();
+    ctx.strokeStyle = '#aab1ba'; ctx.lineWidth = 1.2/z;
+    ctx.beginPath(); ctx.moveTo(lx - 2, gy); ctx.lineTo(lx - 2, l.y1); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,236,180,.10)';
+    ctx.beginPath(); ctx.moveTo(lx - 4, l.y1); ctx.lineTo(lx - 26, cy);
+    ctx.lineTo(lx + 26, cy); ctx.lineTo(lx + 4, l.y1); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#fff2c4';
+    ctx.beginPath(); ctx.arc(lx, l.y1, 4, 0, TAU); ctx.fill();
+  }
+  // 右侧格构勤务塔：从地面立起
+  const t = p.tower;
+  ctx.fillStyle = '#4a5058'; ctx.fillRect(t.x1 - 8, gy - 8, t.x2 - t.x1 + 16, 8);
+  ctx.strokeStyle = '#8d949c'; ctx.lineWidth = 2/z;
+  ctx.strokeRect(t.x1, t.y1, t.x2 - t.x1, t.y2 - t.y1);
+  for (let y = t.y1 + 14; y < t.y2; y += 14) {
+    ctx.beginPath();
+    ctx.moveTo(t.x1, y); ctx.lineTo(t.x2, y + 14);
+    ctx.moveTo(t.x2, y); ctx.lineTo(t.x1, y + 14);
+    ctx.moveTo(t.x1, y); ctx.lineTo(t.x2, y);
+    ctx.stroke();
+  }
+  ctx.fillStyle = Math.sin(time*4) > 0 ? '#ff6b5e' : '#7a2f2a';
+  ctx.beginPath(); ctx.arc((t.x1 + t.x2)/2, t.y1 - 4, 3, 0, TAU); ctx.fill();
+  // 混凝土台面
   ctx.fillStyle = '#b8bcc2'; ctx.fillRect(cx - w/2, cy, w, 12);
   ctx.fillStyle = '#6e747c'; ctx.fillRect(cx - w/2, cy + 12, w, 6);
   ctx.strokeStyle = '#3a4048'; ctx.lineWidth = 2/z;
@@ -2462,24 +2668,11 @@ function drawLandPad(v) {
   ctx.beginPath(); ctx.moveTo(cx-8, cy-8); ctx.lineTo(cx-8, cy+20);
   ctx.moveTo(cx+8, cy-8); ctx.lineTo(cx+8, cy+20);
   ctx.moveTo(cx-8, cy+6); ctx.lineTo(cx+8, cy+6); ctx.stroke();
-  // 两侧泛光灯杆与光锥
-  ctx.strokeStyle = '#888'; ctx.lineWidth = 2/z;
-  ctx.beginPath(); ctx.moveTo(cx-w/2-10, cy); ctx.lineTo(cx-w/2-10, cy-30);
-  ctx.moveTo(cx+w/2+10, cy); ctx.lineTo(cx+w/2+10, cy-30); ctx.stroke();
-  ctx.fillStyle = '#fff8e0';
-  ctx.beginPath(); ctx.arc(cx-w/2-10, cy-30, 4, 0, TAU);
-  ctx.arc(cx+w/2+10, cy-30, 4, 0, TAU); ctx.fill();
-  ctx.fillStyle = 'rgba(255,240,190,0.14)';
-  ctx.beginPath(); ctx.moveTo(cx-w/2-10, cy-30); ctx.lineTo(cx-w/2-30, cy); ctx.lineTo(cx-w/2+10, cy); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(cx+w/2+10, cy-30); ctx.lineTo(cx+w/2-10, cy); ctx.lineTo(cx+w/2+30, cy); ctx.fill();
-  // 右侧格构勤务塔
-  ctx.strokeStyle = '#7a8088'; ctx.lineWidth = 1/z;
-  const tx = cx + w/2 + 20;
-  ctx.strokeRect(tx, cy-110, 16, 110);
-  for (let i = 0; i < 110; i += 16) {
-    ctx.beginPath(); ctx.moveTo(tx, cy-110+i); ctx.lineTo(tx+16, cy-110+i+16);
-    ctx.moveTo(tx+16, cy-110+i); ctx.lineTo(tx, cy-110+i+16); ctx.stroke();
-  }
+  ctx.fillStyle = '#d8dde2'; ctx.font = `${9/z}px monospace`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('LZ-1', cx, cy + 27);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  drawChevron(cx, cy - 56/v.z, v, false);
 }
 function drawPads(v) {
   if (isTower()) {
@@ -2906,12 +3099,28 @@ function drawShip() {
       const clearance=target ? target.y-ship.y : Infinity;
       if(clearance>0 && clearance<100){
         const opacity=0.2*(1-clearance/100)*ship.flame;
-        ctx.fillStyle=isRecovery()?'#c4dce1':'#b5aaa0';
-        const floor=isRecovery()?waterY(ship.x,time):target.y;
-        for(let i=0;i<5;i++){
-          const drift=mod(time*(26+speed*0.05)+i*13,52);
-          ctx.globalAlpha=opacity*(1-drift/55);
-          ctx.beginPath();ctx.ellipse(ship.x, floor-drift*0.08,5+drift,1+drift*0.04,0,0,TAU);ctx.fill();
+        const marine=isRecovery() && pads[0]?.marine;
+        if(marine){
+          // 海上：保留贴着涌浪扩散的水纹
+          ctx.fillStyle='#c4dce1';
+          const floor=waterY(ship.x,time);
+          for(let i=0;i<5;i++){
+            const drift=mod(time*(26+speed*0.05)+i*13,52);
+            ctx.globalAlpha=opacity*(1-drift/55);
+            ctx.beginPath();ctx.ellipse(ship.x, floor-drift*0.08,5+drift,1+drift*0.04,0,0,TAU);ctx.fill();
+          }
+        }else{
+          // 固定地面：发动机吹起的尘土/碎石，避免同心圆看起来像水面波纹
+          ctx.fillStyle=levelDef.duststorm?'#c98a5e':'#b5aaa0';
+          const floor=target.y;
+          for(let i=0;i<6;i++){
+            const drift=mod(time*(28+speed*0.06)+i*11,46);
+            const side=i%2?1:-1;
+            ctx.globalAlpha=opacity*(1-drift/48)*0.9;
+            ctx.beginPath();
+            ctx.arc(ship.x+side*(5+drift*0.8),floor-drift*0.35,1.6+drift*0.10,0,TAU);
+            ctx.fill();
+          }
         }
         ctx.globalAlpha=1;
       }
@@ -4091,9 +4300,9 @@ function frame(now) {
 
 /* ---------- 渲染入口 ---------- */
 const BUILD = Object.freeze({
-  version:'v2.0.16-rc.4',
-  number:'2.0.16.4',
-  builtAt:'2026-11-30T01:20:30Z',
+  version:'v2.0.16-rc.5',
+  number:'2.0.16.5',
+  builtAt:'2026-11-30T02:02:35Z',
   channel:'本地候选',
 });
 const menuVersion = document.getElementById('menuVersion');
@@ -4234,6 +4443,9 @@ window.game = {
   get stats() { return stats; }, get mapSel() { return mapSel; },
   get mode() { return activeMission?.mode ?? null; },
   get best() { return best; },
+  get lastSpawn() { return lastSpawn; },
+  setSpawnSeed(seed) { spawnSeedFixed = Math.max(0, Math.floor(seed)) >>> 0; },
+  clearSpawnSeed() { spawnSeedFixed = null; },
   teleport(x, y, vx = 0, vy = 0, a = 0) {
     if (state === 'levelIntro') state = 'playing';
     ship.x = x; ship.y = y; ship.vx = vx; ship.vy = vy; ship.a = a; ship.spin = 0;
