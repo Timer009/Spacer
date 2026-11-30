@@ -1036,7 +1036,8 @@ function loadLevel(i) {
   particles = []; frags = []; banner = null; landPad = null;
   trail = []; trailT = 0;
   P = null; terrain = null; pads = []; geysers = [];
-  if (isTower()) pads=[{cx:WORLD_W/2,x1:WORLD_W/2-16,x2:WORLD_W/2+16,y:960,w:32}];
+  if (isTower()) pads=[{cx:WORLD_W/2,x1:WORLD_W/2-16,x2:WORLD_W/2+16,y:960,w:32,
+    groundY:1100, foundation:{x1:WORLD_W/2-190,x2:WORLD_W/2+190,y1:1074,y2:1100}, hardstandHalf:320}];
   else if (isLandRecovery()) {
     const cx=WORLD_W/2, groundY=1080;
     pads = [{fixed:true, cx, x1:cx-60, x2:cx+60, y:980, w:120, m:1, groundY,
@@ -1541,7 +1542,14 @@ function previousPoint(pt,body,previous) {
   return {x:previous.x+x*c-y*s,y:previous.y+x*s+y*c};
 }
 function findContact(pts, t, body=ship, previous=body) {
-  if (isTower()) return towerContact(body,previous);
+  if (isTower()) {
+    const p=pads[0];
+    const base=pts.find(pt=>pt.y>=p.foundation.y1 && pt.x>=p.foundation.x1 && pt.x<=p.foundation.x2);
+    if(base) return {pt:base,reason:'撞上塔架基座'};
+    const ground=pts.find(pt=>pt.y>=p.groundY);
+    if(ground) return {pt:ground,reason:'撞上塔架地面'};
+    return towerContact(body,previous);
+  }
   if (isLandRecovery()) return landContact(pts,t,body,previous);
   if (isRecovery()) {
     const hit=marineContact(pts,t);
@@ -1723,6 +1731,8 @@ const FLIGHT_ADVICE = {
   '捕获倾角过大':'调整机身姿态后再进入双臂',
   '撞上塔架':'从双臂正上方进近，避开塔身',
   '撞上机械臂':'先把上部挂点对准双臂中央',
+  '撞上塔架基座':'保持在上部捕获窗口，别下降到基座',
+  '撞上塔架地面':'从塔架上方进入双臂捕获窗口',
 };
 function crash(why, approach) {
   ship.visible = false; ship.thrusting = false; ship.flame = 0;
@@ -1958,7 +1968,7 @@ function nearestTarget() {
     const d=Math.hypot(ship.x-x,ship.y-y);
     if (d>=distance || !Number.isFinite(d)) continue;
     distance=d;
-    target={x,y,w:isTower()?130:pad.w,above:isTower()?58:0,below:isTower()?114:isLandRecovery()?170:isRecovery()?48:0};
+    target={x,y,w:isTower()?130:pad.w,above:isTower()?58:0,below:isTower()?150:isLandRecovery()?170:isRecovery()?48:0};
   }
   return target;
 }
@@ -2684,8 +2694,62 @@ function drawLandPad(v) {
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   drawChevron(cx, cy - 56/v.z, v, false);
 }
+function drawTowerSite(v) {
+  const p = pads[0], cx = p.cx, gy = p.groundY, z = v.z;
+  const left = Math.max(0, v.l - 40), right = Math.min(WORLD_W, v.r + 40);
+  // 实体地面
+  const ground = ctx.createLinearGradient(0, gy, 0, Math.max(gy + 80, v.b + 60));
+  ground.addColorStop(0, '#343a42'); ground.addColorStop(0.3, '#20262d'); ground.addColorStop(1, '#090c11');
+  ctx.fillStyle = ground;
+  ctx.fillRect(left, gy, right - left, Math.max(40, v.b + 80 - gy));
+  ctx.globalAlpha = 0.22; ctx.strokeStyle = '#9aa3ad'; ctx.lineWidth = 1/z;
+  for (let y = gy + 22; y < Math.max(gy + 130, v.b); y += 30) {
+    ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  // 硬质场坪
+  const hs = p.hardstandHalf;
+  ctx.fillStyle = '#3b4149';
+  ctx.fillRect(cx - hs, gy - 10, hs*2, 12);
+  ctx.strokeStyle = '#b99b5e'; ctx.globalAlpha = 0.30; ctx.lineWidth = 1.2/z;
+  ctx.strokeRect(cx - hs + 1, gy - 9, hs*2 - 2, 10);
+  ctx.globalAlpha = 1;
+  for (const side of [-1, 1]) {
+    for (let i = 1; i <= 6; i++) {
+      const x = cx + side*(hs - 26 - (i - 1)*42);
+      ctx.fillStyle = Math.sin(time*2 + i*1.2) > 0.1 ? '#ffd98a' : '#6a5a35';
+      ctx.beginPath(); ctx.arc(x, gy - 9, 2.2, 0, TAU); ctx.fill();
+    }
+  }
+  // 矩形混凝土基础（垂直侧面，不使用船形/梯形）
+  const f = p.foundation;
+  ctx.fillStyle = '#4d545d';
+  ctx.fillRect(f.x1, f.y1, f.x2 - f.x1, f.y2 - f.y1);
+  ctx.strokeStyle = '#252b32'; ctx.lineWidth = 2/z;
+  ctx.strokeRect(f.x1, f.y1, f.x2 - f.x1, f.y2 - f.y1);
+  ctx.fillStyle = 'rgba(10,13,18,.42)';
+  ctx.fillRect(f.x2 - 10, f.y1, 10, f.y2 - f.y1);
+  ctx.strokeStyle = 'rgba(200,207,214,.18)'; ctx.lineWidth = 1/z;
+  for (let x = f.x1 + 38; x < f.x2; x += 38) {
+    ctx.beginPath(); ctx.moveTo(x, f.y1); ctx.lineTo(x, f.y2); ctx.stroke();
+  }
+  // 左右塔脚/支撑结构的独立基座
+  for (const side of [-1, 1]) {
+    const bx = cx + side*57;
+    ctx.fillStyle = '#5e666f';
+    ctx.fillRect(bx - 20, f.y1 - 8, 40, 8);
+    ctx.strokeStyle = 'rgba(210,218,226,.24)';
+    ctx.strokeRect(bx - 20, f.y1 - 8, 40, 8);
+    ctx.fillStyle = 'rgba(0,0,0,.35)';
+    ctx.fillRect(bx - 22, gy - 2, 44, 4);
+  }
+  // 基础接地阴影
+  ctx.fillStyle = 'rgba(0,0,0,.38)';
+  ctx.fillRect(f.x1 - 10, gy - 3, f.x2 - f.x1 + 20, 5);
+}
 function drawPads(v) {
   if (isTower()) {
+    drawTowerSite(v);
     const p=pads[0],caught=missionResult?.landed, k=caught?clamp((1.8-stateT)/0.2,0,1):0;
     ctx.save();ctx.translate(p.cx,p.y);
     const steel=ctx.createLinearGradient(-65,0,-49,0);
@@ -2773,18 +2837,85 @@ function drawGeysers(v) {
     }
   }
 }
+function drawRadialSpire(s, v) {
+  const z = v.z;
+  const pt = (a, r) => ({ x:P.cx + Math.cos(a)*r, y:P.cy + Math.sin(a)*r });
+  const a1 = s.ang - (s.w/2)/P.R, a2 = s.ang + (s.w/2)/P.R;
+  const p1 = pt(a1, P.R), p2 = pt(a2, P.R), pm = pt(s.ang, P.R);
+  const apex = pt(s.ang, P.R - s.h);
+  const mid = { x:(p1.x + p2.x)/2, y:(p1.y + p2.y)/2 };
+  // 裂谷两壁做轻微锯齿，避免读成一条被切掉的直边
+  const edge = (from, to, sign) => {
+    const pts = [{ x:from.x, y:from.y }];
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const len = Math.hypot(dx, dy) || 1, nx = -dy/len, ny = dx/len;
+    for (let i = 1; i < 9; i++) {
+      const t = i/9;
+      const amp = sign*Math.sin(t*Math.PI)*(5.5 + 2.2*Math.sin(t*23 + s.ang*5));
+      pts.push({ x:from.x + dx*t + nx*amp, y:from.y + dy*t + ny*amp });
+    }
+    pts.push({ x:to.x, y:to.y });
+    return pts;
+  };
+  const left = edge(p1, apex, 1), right = edge(p2, apex, -1);
+  const trace = () => {
+    ctx.beginPath(); ctx.moveTo(p1.x, p1.y);
+    for (const p of left) ctx.lineTo(p.x, p.y);
+    for (let i = right.length - 2; i >= 0; i--) ctx.lineTo(right[i].x, right[i].y);
+    ctx.closePath();
+  };
+  const rock = ctx.createLinearGradient(pm.x, pm.y, apex.x, apex.y);
+  rock.addColorStop(0, 'rgba(102,84,146,.97)');
+  rock.addColorStop(0.42, 'rgba(62,48,98,.97)');
+  rock.addColorStop(1, 'rgba(30,22,52,.98)');
+  trace(); ctx.fillStyle = rock; ctx.fill();
+  // 左右岩壁与内部阴影
+  ctx.fillStyle = 'rgba(160,134,208,.22)';
+  ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(apex.x, apex.y); ctx.lineTo(mid.x, mid.y);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(4,3,10,.38)';
+  ctx.beginPath(); ctx.moveTo(p2.x, p2.y); ctx.lineTo(apex.x, apex.y); ctx.lineTo(mid.x, mid.y);
+  ctx.closePath(); ctx.fill();
+  // 岩层与断裂只在裂谷内部绘制
+  ctx.save(); trace(); ctx.clip();
+  ctx.strokeStyle = 'rgba(201,177,255,.20)'; ctx.lineWidth = 1/z;
+  for (const t of [0.20, 0.42, 0.64, 0.84]) {
+    const r = P.R - s.h*t, half = (s.w/2)*(1 - t);
+    const a = pt(s.ang - half/P.R, r), b = pt(s.ang + half/P.R, r);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(235,224,255,.12)';
+  for (const t of [0.32, 0.58, 0.78]) {
+    const a = pt(s.ang - (s.w/2)*(1 - t)/P.R, P.R - s.h*t);
+    const b = pt(s.ang + (s.w/2)*(1 - t)*0.35/P.R, P.R - s.h*(t - 0.12));
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  ctx.restore();
+  // 锯齿岩壁的高光边缘
+  ctx.strokeStyle = 'rgba(214,195,255,.62)'; ctx.lineWidth = 1.6/z;
+  ctx.beginPath();
+  for (let i = 0; i < left.length; i++) { i ? ctx.lineTo(left[i].x, left[i].y) : ctx.moveTo(left[i].x, left[i].y); }
+  ctx.stroke();
+  ctx.beginPath();
+  for (let i = 0; i < right.length; i++) { i ? ctx.lineTo(right[i].x, right[i].y) : ctx.moveTo(right[i].x, right[i].y); }
+  ctx.stroke();
+  // 开口处的地表连续高光
+  ctx.strokeStyle = 'rgba(238,228,255,.80)'; ctx.lineWidth = 2/z;
+  ctx.beginPath(); ctx.arc(P.cx, P.cy, P.R, a1, a2); ctx.stroke();
+  // 开口两侧的碎石
+  ctx.fillStyle = 'rgba(128,106,170,.75)';
+  for (const [a, off] of [[a1, 1], [a2, -1]]) {
+    const p = pt(a + off*0.006, P.R - 5);
+    ctx.beginPath(); ctx.moveTo(p.x, p.y - 3); ctx.lineTo(p.x + 4, p.y + 2);
+    ctx.lineTo(p.x - 3, p.y + 2); ctx.closePath(); ctx.fill();
+  }
+}
 function drawSpires(v) {                            // 岩柱
   const th = levelDef.theme;
   for (const s of spires) {
+    if (s.radial) { drawRadialSpire(s, v); continue; }
     ctx.beginPath();
-    if (s.radial) {
-      const a1 = s.ang - (s.w/2)/P.R, a2 = s.ang + (s.w/2)/P.R;
-      ctx.moveTo(P.cx + Math.cos(a1)*P.R, P.cy + Math.sin(a1)*P.R);
-      ctx.lineTo(P.cx + Math.cos(s.ang)*(P.R - s.h), P.cy + Math.sin(s.ang)*(P.R - s.h));
-      ctx.lineTo(P.cx + Math.cos(a2)*P.R, P.cy + Math.sin(a2)*P.R);
-    } else {
-      ctx.moveTo(s.x - s.w/2, s.base); ctx.lineTo(s.x, s.top); ctx.lineTo(s.x + s.w/2, s.base);
-    }
+    ctx.moveTo(s.x - s.w/2, s.base); ctx.lineTo(s.x, s.top); ctx.lineTo(s.x + s.w/2, s.base);
     ctx.closePath();
     ctx.fillStyle = 'rgba(6,10,22,.85)'; ctx.fill();
     glowStroke(th.ridge, 1.5/v.z, 0.25);
@@ -4310,9 +4441,9 @@ function frame(now) {
 
 /* ---------- 渲染入口 ---------- */
 const BUILD = Object.freeze({
-  version:'v2.0.16-rc.6',
-  number:'2.0.16.6',
-  builtAt:'2026-11-30T02:48:38Z',
+  version:'v2.0.16-rc.7',
+  number:'2.0.16.7',
+  builtAt:'2026-11-30T03:21:09Z',
   channel:'本地候选',
 });
 const menuVersion = document.getElementById('menuVersion');
