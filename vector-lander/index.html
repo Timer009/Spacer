@@ -1040,7 +1040,7 @@ function loadLevel(i) {
   else if (isLandRecovery()) {
     const cx=WORLD_W/2, groundY=1080;
     pads = [{fixed:true, cx, x1:cx-60, x2:cx+60, y:980, w:120, m:1, groundY,
-      foundation:{x1:cx-70, x2:cx+70, y1:998, y2:groundY},
+      foundation:{x1:cx-112, x2:cx+112, y1:998, y2:groundY},
       tower:{x1:cx+100, x2:cx+118, y1:870, y2:groundY},
       lamps:[{x1:cx-78, x2:cx-74, y1:940, y2:groundY},
              {x1:cx+74, x2:cx+78, y1:940, y2:groundY}],
@@ -1109,15 +1109,21 @@ function spawnShip(introSeconds=0) {
 function placeRecoverySpawn(seed) {
   const rng = mulberry32(seed), pad = pads[0];
   if (isTower()) {
-    ship.x = pad.cx + rangeWith(rng, -32, 32);
-    ship.y = pad.y - rangeWith(rng, 330, 420);
+    ship.x = pad.cx + rangeWith(rng, -95, 95);
+    ship.y = pad.y - rangeWith(rng, 350, 400);
     ship.vx = rangeWith(rng, -4, 4);
-    ship.vy = rangeWith(rng, 10, 16);
+    ship.vy = rangeWith(rng, 10, 15);
   } else if (isLandRecovery()) {
-    ship.x = pad.cx - rangeWith(rng, 120, 340);
-    ship.y = pad.y - rangeWith(rng, 300, 420);
-    ship.vx = rangeWith(rng, 3, 12);
-    ship.vy = rangeWith(rng, 12, 20);
+    // 左右双出生区：右侧必须避开勤务塔（x 2700..2718）并从塔外侧进近。
+    if (rng() < 0.5) {
+      ship.x = pad.cx - rangeWith(rng, 140, 340);
+      ship.vx = rangeWith(rng, 3, 10);
+    } else {
+      ship.x = pad.cx + rangeWith(rng, 170, 390);
+      ship.vx = -rangeWith(rng, 3, 10);
+    }
+    ship.y = pad.y - rangeWith(rng, 300, 360);
+    ship.vy = rangeWith(rng, 12, 17);
   } else {
     const deck = deckPose(pad, time);
     ship.x = deck.x + rangeWith(rng, -130, 130);
@@ -2236,17 +2242,12 @@ function drawTerrain(v) {
   const x0 = Math.max(0, v.l - 20), x1 = Math.min(WORLD_W, v.r + 20);
   if (x0 >= x1) return;
   const lunar = levelDef.body === "月球";
-  const wStep = clamp(14 / v.z, 6, 60);
+  // 所有地形都用固定世界网格采样，避免相机缩放时脊线重新采样产生“流动/水波”错觉。
   const ridge = () => {
     ctx.beginPath();
     ctx.moveTo(x0, heightAt(x0));
-    if (lunar) {
-      // Follow the fixed terrain knots so the clip does not change shape as the camera moves.
-      const { step, h } = terrain;
-      for (let i = Math.floor(x0 / step) + 1; i * step < x1; i++) ctx.lineTo(i * step, h[i]);
-    } else {
-      for (let x = x0 + wStep; x < x1; x += wStep) ctx.lineTo(x, heightAt(x));
-    }
+    const { step, h } = terrain;
+    for (let i = Math.floor(x0 / step) + 1; i * step < x1; i++) ctx.lineTo(i * step, h[i]);
     ctx.lineTo(x1, heightAt(x1));
   };
   ctx.save();
@@ -2293,7 +2294,8 @@ function drawTerrain(v) {
       const right = Math.min(x1, p.cx + p.w/2 + p.amp);
       if (left >= right) continue;
       ctx.moveTo(left, heightAt(left));
-      for (let x = left + wStep; x < right; x += wStep) ctx.lineTo(x, heightAt(x));
+      const tstep = terrain.step, knots = terrain.h;
+      for (let i = Math.floor(left/tstep) + 1; i*tstep < right; i++) ctx.lineTo(i*tstep, knots[i]);
       ctx.lineTo(right, heightAt(right));
     }
     ctx.stroke();
@@ -2585,14 +2587,17 @@ function drawLandPad(v) {
     ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
   }
   ctx.globalAlpha = 1;
-  // 停机坪
+  // 停机坪：规整矩形硬质场坪
   const apron = p.apronHalf;
   ctx.fillStyle = '#41474e';
-  ctx.beginPath(); ctx.moveTo(cx - apron, gy - 2); ctx.lineTo(cx + apron, gy - 2);
-  ctx.lineTo(cx + apron - 22, gy + 16); ctx.lineTo(cx - apron + 22, gy + 16);
-  ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = '#f1c777'; ctx.globalAlpha = 0.35; ctx.lineWidth = 1.2/z; ctx.stroke();
+  ctx.fillRect(cx - apron, gy - 2, apron*2, 18);
+  ctx.strokeStyle = '#f1c777'; ctx.globalAlpha = 0.30; ctx.lineWidth = 1.2/z;
+  ctx.strokeRect(cx - apron + 1, gy - 1, apron*2 - 2, 16);
   ctx.globalAlpha = 1;
+  ctx.strokeStyle = 'rgba(220,225,230,.18)'; ctx.lineWidth = 1/z;
+  for (let x = cx - apron + 40; x < cx + apron; x += 40) {
+    ctx.beginPath(); ctx.moveTo(x, gy); ctx.lineTo(x, gy + 14); ctx.stroke();
+  }
   for (const side of [-1, 1]) {
     for (let i = 1; i <= 5; i++) {
       const x = cx + side*(apron - 30 - (i - 1)*38);
@@ -2601,34 +2606,39 @@ function drawLandPad(v) {
       ctx.beginPath(); ctx.arc(x, gy - 1, 2.2, 0, TAU); ctx.fill();
     }
   }
-  // 地基：把台面明确支撑到地面
+  // 地基：矩形基座 + 阶梯式基台，垂直侧面，避免船形收尖轮廓
   const f = p.foundation;
-  ctx.fillStyle = '#565d66';
-  ctx.beginPath(); ctx.moveTo(f.x1, cy + 18); ctx.lineTo(f.x2, cy + 18);
-  ctx.lineTo(f.x2 + 30, gy); ctx.lineTo(f.x1 - 30, gy); ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = '#2c3239'; ctx.lineWidth = 2/z; ctx.stroke();
-  ctx.fillStyle = 'rgba(10,12,16,.45)';
-  ctx.beginPath(); ctx.moveTo(f.x2, cy + 18); ctx.lineTo(f.x2 + 30, gy);
-  ctx.lineTo(f.x2 + 30, gy - 8); ctx.lineTo(f.x2 + 6, cy + 18); ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = 'rgba(200,205,210,.18)'; ctx.lineWidth = 1/z;
-  for (let i = 1; i < 4; i++) {
-    const t = i/4, y = cy + 18 + (gy - (cy + 18))*t;
-    ctx.beginPath();
-    ctx.moveTo(f.x1 - 30*t, y); ctx.lineTo(f.x2 + 30*t, y); ctx.stroke();
-  }
-  // 地基两侧的支撑墩
+  const baseTop = gy - 16;
+  const pedHalf = 72;
+  ctx.fillStyle = '#4b525a';
+  ctx.fillRect(f.x1, baseTop, f.x2 - f.x1, gy - baseTop);
+  ctx.strokeStyle = '#2c3239'; ctx.lineWidth = 2/z;
+  ctx.strokeRect(f.x1, baseTop, f.x2 - f.x1, gy - baseTop);
+  ctx.fillStyle = '#5d646d';
+  ctx.fillRect(cx - pedHalf, cy + 18, pedHalf*2, baseTop - (cy + 18));
+  ctx.strokeRect(cx - pedHalf, cy + 18, pedHalf*2, baseTop - (cy + 18));
+  // 基台顶部压顶与垂直扶壁
+  ctx.fillStyle = '#6a727b';
+  ctx.fillRect(cx - 78, cy + 18, 156, 5);
+  ctx.strokeStyle = 'rgba(215,220,226,.22)'; ctx.lineWidth = 1/z;
+  ctx.beginPath(); ctx.moveTo(cx - 78, cy + 23); ctx.lineTo(cx + 78, cy + 23); ctx.stroke();
   for (const side of [-1, 1]) {
-    const bx = cx + side*(f.x2 - cx + 12);
-    ctx.fillStyle = '#4b525a';
-    ctx.fillRect(bx - 8, cy + 18, 16, gy - (cy + 18));
-    ctx.strokeStyle = 'rgba(20,24,28,.5)'; ctx.lineWidth = 1/z;
-    for (let y = cy + 34; y < gy; y += 16) {
-      ctx.beginPath(); ctx.moveTo(bx - 8, y); ctx.lineTo(bx + 8, y + 8); ctx.stroke();
-    }
+    const bx = cx + side*56;
+    ctx.fillStyle = 'rgba(28,33,39,.45)';
+    ctx.fillRect(bx - 7, cy + 24, 14, baseTop - (cy + 24));
+    ctx.strokeStyle = 'rgba(190,198,206,.20)';
+    ctx.strokeRect(bx - 7, cy + 24, 14, baseTop - (cy + 24));
   }
-  // 塔基与地基之间的地面电缆/管线
-  ctx.strokeStyle = '#2c3239'; ctx.lineWidth = 3/z;
-  ctx.beginPath(); ctx.moveTo(f.x2, gy - 3); ctx.lineTo(p.tower.x1, gy - 3); ctx.stroke();
+  // 基座正面分缝与阴影（全部为水平/垂直线）
+  ctx.strokeStyle = 'rgba(200,205,210,.16)'; ctx.lineWidth = 1/z;
+  for (let y = cy + 38; y < baseTop; y += 14) {
+    ctx.beginPath(); ctx.moveTo(cx - pedHalf, y); ctx.lineTo(cx + pedHalf, y); ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(8,10,14,.40)';
+  ctx.fillRect(f.x2 - 8, baseTop, 8, gy - baseTop);
+  // 基座与地面的接触阴影
+  ctx.fillStyle = 'rgba(0,0,0,.35)';
+  ctx.fillRect(f.x1 - 8, gy - 3, f.x2 - f.x1 + 16, 4);
   // 泛光灯：灯杆从地面升起
   for (const l of p.lamps) {
     const lx = (l.x1 + l.x2)/2;
@@ -4300,9 +4310,9 @@ function frame(now) {
 
 /* ---------- 渲染入口 ---------- */
 const BUILD = Object.freeze({
-  version:'v2.0.16-rc.5',
-  number:'2.0.16.5',
-  builtAt:'2026-11-30T02:02:35Z',
+  version:'v2.0.16-rc.6',
+  number:'2.0.16.6',
+  builtAt:'2026-11-30T02:48:38Z',
   channel:'本地候选',
 });
 const menuVersion = document.getElementById('menuVersion');
